@@ -64,7 +64,8 @@ std::string host_message(tcp::socket& socket)
 std::string host_data(tcp::socket& socket)
 {
     std::string data;
-    std::array<char, 1024> buffer;
+    // 截图等大块数据经由此处接收，缓冲区过小会产生大量系统调用
+    std::array<char, 65'536> buffer;
     boost::system::error_code ec;
 
     while (!ec) {

@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <thread>
 
 #include "Common/AsstTypes.h"
 #include "MaaUtils/NoWarningCV.hpp"
@@ -177,7 +178,9 @@ std::optional<int> asst::PosixIO::call_command(
 
     // whether we recv_by_socket or not, we have to
     // drain the output pipe so that it doesn't block I/O.
-    // std::array<::pollfd, 1> events { ::pollfd { .fd = pipe_out[PIPE_READ], .events = POLLIN } };
+    // 等待期间用 poll 挂起，避免空转占满一个 CPU 核心；限定单次等待时长以便定期检查超时
+    static constexpr int PollIntervalMs = 100;
+    ::pollfd pipe_event { .fd = pipe_out[PIPE_READ], .events = POLLIN, .revents = 0 };
     while (true) {
         ssize_t read_num = ::read(pipe_out[PIPE_READ], pipe_buffer.get(), pipe_buffer.size());
         while (read_num > 0) {
@@ -187,12 +190,15 @@ std::optional<int> asst::PosixIO::call_command(
             read_num = ::read(pipe_out[PIPE_READ], pipe_buffer.get(), pipe_buffer.size());
         }
         if (read_num == -1 && errno == EAGAIN) {
-            // if (::poll(events.data(), events.size(), 1000) > 0) continue;
-            std::this_thread::yield();
+            ::poll(&pipe_event, 1, PollIntervalMs);
         }
         else if (::waitpid(m_child, &exit_ret, WNOHANG) != 0) {
             child_exited = true;
             break;
+        }
+        else {
+            // 管道已关闭但子进程尚未退出，此时 poll 会立即返回，改用短暂休眠
+            std::this_thread::sleep_for(milliseconds(1));
         }
         if (check_timeout()) {
             Log.warn("timeout when reading the output, killing child:", m_child);
